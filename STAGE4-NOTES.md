@@ -57,3 +57,22 @@ all live checks green. Only the demo video remains.
   re-shot after the typed question landed inside the previous
   question's text). Sent to Say Huan for review 2026-11-30; README
   embed waits for his approval.
+
+## Post-launch bug found by the v2 demo recording (2026-12-01)
+
+- Recording the v2 demo's live-ingest scene exposed a REAL product
+  bug: paste-ingest through the UI never worked. The browser form is
+  multipart (file input), and readIngestInput's multipart branch
+  demanded a file upload, ignoring the pasted content field — every
+  UI paste failed with "a title and some content (or a file) are
+  required". The JSON API path was fine, and the stage-3 UI test used
+  a urlencoded form — a shape the browser never sends — so it shipped
+  unnoticed.
+- Fix (commit 64b2e90): multipart branch falls back to the pasted
+  content when the file part is missing/empty; two new regression
+  tests replay the exact multipart shapes a browser sends (paste with
+  empty file part; upload with filename-as-title). Vet + tests green.
+- Deploy pending at note time: needs one SSH command from Say Huan's
+  Mac (git pull + compose up --build in /srv/doclens; env file and DB
+  volume untouched). Blocked because WhatsApp Web (Atlas session) was
+  frontmost on the Mac and computer control cannot see past it.
