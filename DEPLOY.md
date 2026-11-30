@@ -32,3 +32,11 @@ ssh -t -i ~/path/to/vps-deploy-key deploy@5.222.0.70 \
 `read -s` keeps the key out of the terminal display and shell history.
 Use a dedicated AI Studio key (named e.g. doclens-vps) so it can be
 revoked independently of any other Gemini key.
+
+## Status
+
+- 2026-11-30: key set on the server (file-transfer route, not the
+  interactive prompt — see STAGE4-NOTES.md for why), app restarted in
+  real Gemini mode, demo corpus seeded (Settle / Slotwise / relayhook /
+  pg-lens-mcp READMEs), live grounded-answer and not-covered checks
+  green.
