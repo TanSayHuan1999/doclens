@@ -12,6 +12,9 @@ trustworthy: chunking, embeddings, vector search, grounded generation,
 and — the part most demos skip — an eval set that measures whether the
 answers are actually right.
 
+**Live demo: [doclens.eveningstack.com](https://doclens.eveningstack.com)** —
+seeded with the READMEs of the four projects below; ask them anything.
+
 ## The demo moment
 
 Ingest the READMEs of four projects, then ask:
