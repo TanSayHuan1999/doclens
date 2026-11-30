@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -28,6 +30,7 @@ type askRequest struct {
 }
 
 type citation struct {
+	Index         int     `json:"index"` // 1-based position in the retrieved set — the [n] in the answer
 	ChunkID       int64   `json:"chunk_id"`
 	DocumentTitle string  `json:"document_title"`
 	Ordinal       int     `json:"ordinal"`
@@ -43,12 +46,91 @@ type askResponse struct {
 	Retrieved int        `json:"retrieved"`
 }
 
-// handleAsk answers a question from the collection's documents:
-// embed the question, retrieve top-k chunks, refuse early if the best
-// score is under the floor, otherwise generate a grounded answer and
-// parse its [n] citations back to chunks.
-func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
+// ask is the shared ask core: embed the question, retrieve top-k
+// chunks, refuse early if the best score is under the floor, otherwise
+// generate a grounded answer and parse its [n] citations back to chunks.
+// Every outcome (including refusals) is written to the ask log.
+func (s *Server) ask(ctx context.Context, question string) (askResponse, error) {
 	start := time.Now()
+	collectionID, err := s.Store.DefaultCollectionID(ctx)
+	if err != nil {
+		return askResponse{}, err
+	}
+	vecs, err := s.Embedder.Embed(ctx, []string{question}, embed.TaskQuery)
+	if err != nil {
+		log.Printf("ask: embedding question failed: %v", err)
+		return askResponse{}, ErrEmbedFailed
+	}
+	topK := s.TopK
+	if topK <= 0 {
+		topK = DefaultTopK
+	}
+	minScore := s.MinScore
+	if minScore == 0 {
+		minScore = DefaultMinScore
+	}
+	retrieved, err := s.Store.SearchChunks(ctx, collectionID, vecs[0], topK)
+	if err != nil {
+		log.Printf("ask: search failed: %v", err)
+		return askResponse{}, err
+	}
+
+	resp := askResponse{Citations: []citation{}, Retrieved: len(retrieved)}
+	finish := func(answer string, citedIDs []int64) askResponse {
+		rec := store.AskRecord{
+			CollectionID: collectionID,
+			Question:     question,
+			Retrieved:    retrieved,
+			Answer:       answer,
+			CitedIDs:     citedIDs,
+			Grounded:     resp.Grounded,
+			LatencyMS:    int(time.Since(start).Milliseconds()),
+		}
+		if err := s.Store.LogAsk(ctx, rec); err != nil {
+			log.Printf("ask: logging failed (non-fatal): %v", err)
+		}
+		return resp
+	}
+
+	// Similarity floor: weak retrieval never reaches the model.
+	if len(retrieved) == 0 || retrieved[0].Score < minScore {
+		resp.Reason = "not_covered"
+		return finish("", nil), nil
+	}
+
+	raw, err := s.Generator.Generate(ctx, buildPrompt(question, retrieved))
+	if err != nil {
+		log.Printf("ask: generation failed: %v", err)
+		return askResponse{}, ErrGenerateFailed
+	}
+	answer := strings.TrimSpace(raw)
+	if answer == "" || strings.HasPrefix(answer, notCoveredMarker) {
+		// The model judged the sources insufficient — also not covered.
+		resp.Reason = "not_covered"
+		return finish("", nil), nil
+	}
+	resp.Answer = answer
+	resp.Grounded = true
+	citedIDs := []int64{}
+	for _, idx := range parseCitations(answer) {
+		if idx >= 1 && idx <= len(retrieved) {
+			sc := retrieved[idx-1]
+			resp.Citations = append(resp.Citations, citation{
+				Index:         idx,
+				ChunkID:       sc.ChunkID,
+				DocumentTitle: sc.DocumentTitle,
+				Ordinal:       sc.Ordinal,
+				Excerpt:       excerpt(sc.Text, 240),
+				Score:         sc.Score,
+			})
+			citedIDs = append(citedIDs, sc.ChunkID)
+		}
+	}
+	return finish(answer, citedIDs), nil
+}
+
+// handleAsk is the JSON front door to the ask core.
+func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 	var req askRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "decoding JSON body: "+err.Error())
@@ -59,86 +141,19 @@ func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "question is required")
 		return
 	}
-	collectionID, err := s.Store.DefaultCollectionID(r.Context())
+	resp, err := s.ask(r.Context(), question)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "store unavailable")
-		return
-	}
-	vecs, err := s.Embedder.Embed(r.Context(), []string{question}, embed.TaskQuery)
-	if err != nil {
-		log.Printf("ask: embedding question failed: %v", err)
-		writeError(w, http.StatusBadGateway, "embedding failed")
-		return
-	}
-	topK := s.TopK
-	if topK <= 0 {
-		topK = DefaultTopK
-	}
-	minScore := s.MinScore
-	if minScore == 0 {
-		minScore = DefaultMinScore
-	}
-	retrieved, err := s.Store.SearchChunks(r.Context(), collectionID, vecs[0], topK)
-	if err != nil {
-		log.Printf("ask: search failed: %v", err)
-		writeError(w, http.StatusInternalServerError, "search failed")
-		return
-	}
-
-	resp := askResponse{Citations: []citation{}, Retrieved: len(retrieved)}
-	finish := func(answer string, citedIDs []int64) {
-		rec := store.AskRecord{
-			CollectionID: collectionID,
-			Question:     question,
-			Retrieved:    retrieved,
-			Answer:       answer,
-			CitedIDs:     citedIDs,
-			Grounded:     resp.Grounded,
-			LatencyMS:    int(time.Since(start).Milliseconds()),
+		switch {
+		case errors.Is(err, ErrEmbedFailed):
+			writeError(w, http.StatusBadGateway, "embedding failed")
+		case errors.Is(err, ErrGenerateFailed):
+			writeError(w, http.StatusBadGateway, "generation failed")
+		default:
+			writeError(w, http.StatusInternalServerError, "ask failed")
 		}
-		if err := s.Store.LogAsk(r.Context(), rec); err != nil {
-			log.Printf("ask: logging failed (non-fatal): %v", err)
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}
-
-	// Similarity floor: weak retrieval never reaches the model.
-	if len(retrieved) == 0 || retrieved[0].Score < minScore {
-		resp.Reason = "not_covered"
-		finish("", nil)
 		return
 	}
-
-	raw, err := s.Generator.Generate(r.Context(), buildPrompt(question, retrieved))
-	if err != nil {
-		log.Printf("ask: generation failed: %v", err)
-		writeError(w, http.StatusBadGateway, "generation failed")
-		return
-	}
-	answer := strings.TrimSpace(raw)
-	if answer == "" || strings.HasPrefix(answer, notCoveredMarker) {
-		// The model judged the sources insufficient — also not covered.
-		resp.Reason = "not_covered"
-		finish("", nil)
-		return
-	}
-	resp.Answer = answer
-	resp.Grounded = true
-	citedIDs := []int64{}
-	for _, idx := range parseCitations(answer) {
-		if idx >= 1 && idx <= len(retrieved) {
-			sc := retrieved[idx-1]
-			resp.Citations = append(resp.Citations, citation{
-				ChunkID:       sc.ChunkID,
-				DocumentTitle: sc.DocumentTitle,
-				Ordinal:       sc.Ordinal,
-				Excerpt:       excerpt(sc.Text, 240),
-				Score:         sc.Score,
-			})
-			citedIDs = append(citedIDs, sc.ChunkID)
-		}
-	}
-	finish(answer, citedIDs)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // buildPrompt assembles the grounded prompt: strict instructions, the

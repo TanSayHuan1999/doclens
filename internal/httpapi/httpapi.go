@@ -3,6 +3,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -34,6 +35,10 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /documents", s.handleList)
 	mux.HandleFunc("DELETE /documents/{id}", s.handleDelete)
 	mux.HandleFunc("POST /ask", s.handleAsk)
+	mux.HandleFunc("GET /", s.handleUI)
+	mux.HandleFunc("POST /ui/ask", s.handleUIAsk)
+	mux.HandleFunc("POST /ui/documents", s.handleUIDocument)
+	mux.HandleFunc("POST /ui/documents/delete", s.handleUIDelete)
 	return mux
 }
 
@@ -46,33 +51,29 @@ type ingestRequest struct {
 	Content string `json:"content"`
 }
 
-// handleIngest accepts either a JSON body {title, content} or a multipart
-// form with a "file" upload and a "title" field. Ingest is synchronous:
-// chunk, embed, store — then respond with the stored document.
-func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
-	title, content, sourceType, err := readIngestInput(r)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if strings.TrimSpace(title) == "" {
-		writeError(w, http.StatusBadRequest, "title is required")
-		return
-	}
+// Sentinel failure stages from the ingest/ask cores, so the JSON API and
+// the HTML UI can each map them to their own error surface.
+var (
+	ErrNoChunks       = errors.New("content produced no chunks (empty document?)")
+	ErrEmbedFailed    = errors.New("embedding failed")
+	ErrGenerateFailed = errors.New("generation failed")
+)
+
+// ingest is the shared ingest core: chunk, embed, store. Used by the
+// JSON handler and the UI form alike.
+func (s *Server) ingest(ctx context.Context, title, content, sourceType string) (store.Document, error) {
 	pieces := chunk.Split(content, chunk.DefaultMaxTokens, chunk.DefaultOverlapTokens)
 	if len(pieces) == 0 {
-		writeError(w, http.StatusBadRequest, "content produced no chunks (empty document?)")
-		return
+		return store.Document{}, ErrNoChunks
 	}
 	texts := make([]string, len(pieces))
 	for i, p := range pieces {
 		texts[i] = p.Text
 	}
-	vecs, err := s.Embedder.Embed(r.Context(), texts, embed.TaskDocument)
+	vecs, err := s.Embedder.Embed(ctx, texts, embed.TaskDocument)
 	if err != nil {
 		log.Printf("ingest %q: embedding failed: %v", title, err)
-		writeError(w, http.StatusBadGateway, "embedding failed")
-		return
+		return store.Document{}, ErrEmbedFailed
 	}
 	inserts := make([]store.ChunkInsert, len(pieces))
 	for i, p := range pieces {
@@ -83,16 +84,36 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 			Embedding: vecs[i],
 		}
 	}
-	collectionID, err := s.Store.DefaultCollectionID(r.Context())
+	collectionID, err := s.Store.DefaultCollectionID(ctx)
 	if err != nil {
-		log.Printf("ingest %q: %v", title, err)
-		writeError(w, http.StatusInternalServerError, "store unavailable")
+		return store.Document{}, err
+	}
+	return s.Store.UpsertDocument(ctx, collectionID, title, sourceType, content, inserts)
+}
+
+// handleIngest accepts either a JSON body {title, content} or a multipart
+// form with a "file" upload and a "title" field.
+func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
+	title, content, sourceType, err := readIngestInput(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	doc, err := s.Store.UpsertDocument(r.Context(), collectionID, title, sourceType, content, inserts)
+	if strings.TrimSpace(title) == "" {
+		writeError(w, http.StatusBadRequest, "title is required")
+		return
+	}
+	doc, err := s.ingest(r.Context(), title, content, sourceType)
 	if err != nil {
-		log.Printf("ingest %q: storing failed: %v", title, err)
-		writeError(w, http.StatusInternalServerError, "storing document failed")
+		switch {
+		case errors.Is(err, ErrNoChunks):
+			writeError(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, ErrEmbedFailed):
+			writeError(w, http.StatusBadGateway, "embedding failed")
+		default:
+			log.Printf("ingest %q: %v", title, err)
+			writeError(w, http.StatusInternalServerError, "storing document failed")
+		}
 		return
 	}
 	writeJSON(w, http.StatusCreated, doc)
@@ -137,6 +158,11 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 func readIngestInput(r *http.Request) (title, content, sourceType string, err error) {
 	ct := r.Header.Get("Content-Type")
 	switch {
+	case strings.HasPrefix(ct, "application/x-www-form-urlencoded"):
+		if err := r.ParseForm(); err != nil {
+			return "", "", "", errors.New("parsing form: " + err.Error())
+		}
+		return r.FormValue("title"), r.FormValue("content"), "paste", nil
 	case strings.HasPrefix(ct, "multipart/form-data"):
 		if err := r.ParseMultipartForm(10 << 20); err != nil {
 			return "", "", "", errors.New("parsing form: " + err.Error())
