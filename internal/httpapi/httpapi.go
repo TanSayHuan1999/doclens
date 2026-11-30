@@ -13,13 +13,17 @@ import (
 
 	"github.com/TanSayHuan1999/doclens/internal/chunk"
 	"github.com/TanSayHuan1999/doclens/internal/embed"
+	"github.com/TanSayHuan1999/doclens/internal/gen"
 	"github.com/TanSayHuan1999/doclens/internal/store"
 )
 
-// Server wires the store and embedder into HTTP handlers.
+// Server wires the store, embedder and generator into HTTP handlers.
 type Server struct {
-	Store    store.Store
-	Embedder embed.Embedder
+	Store     store.Store
+	Embedder  embed.Embedder
+	Generator gen.Generator
+	TopK      int     // chunks to retrieve per ask; <=0 means DefaultTopK
+	MinScore  float64 // similarity floor; 0 means DefaultMinScore
 }
 
 // Routes returns the HTTP handler for the whole API.
@@ -29,6 +33,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /documents", s.handleIngest)
 	mux.HandleFunc("GET /documents", s.handleList)
 	mux.HandleFunc("DELETE /documents/{id}", s.handleDelete)
+	mux.HandleFunc("POST /ask", s.handleAsk)
 	return mux
 }
 
@@ -159,6 +164,11 @@ func readIngestInput(r *http.Request) (title, content, sourceType string, err er
 	default:
 		return "", "", "", errors.New("send JSON {title, content} or a multipart form with a file")
 	}
+}
+
+// decodeJSON decodes a size-limited JSON request body.
+func decodeJSON(r *http.Request, v any) error {
+	return json.NewDecoder(io.LimitReader(r.Body, 10<<20)).Decode(v)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

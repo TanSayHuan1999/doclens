@@ -7,8 +7,9 @@ plain language; get answers generated *only* from your documents, with the
 source passages cited. Ask something the documents don't cover and it says
 so instead of guessing.
 
-> Status: stage 1 of 4 (ingest core). The full showcase README lands with
-> stage 3 — see the build notes in `STAGE1-NOTES.md` meanwhile.
+> Status: stage 2 of 4 (ingest + ask working, real-Gemini eval 10/10).
+> The full showcase README lands with stage 3 — see `STAGE1-NOTES.md`
+> and `STAGE2-NOTES.md` meanwhile.
 
 ## How it works
 

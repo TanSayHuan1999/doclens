@@ -1,0 +1,86 @@
+[
+  {
+    "expect_doc": "settle",
+    "expect_grounded": true,
+    "keywords_any": [
+      "double-entry",
+      "balanced"
+    ],
+    "question": "How does Settle guarantee that its books always balance?"
+  },
+  {
+    "expect_doc": "settle",
+    "expect_grounded": true,
+    "keywords_any": [
+      "idempotency",
+      "original"
+    ],
+    "question": "What happens if the same payment request is sent twice with the same idempotency key?"
+  },
+  {
+    "expect_doc": "slotwise",
+    "expect_grounded": true,
+    "keywords_any": [
+      "exclusion constraint",
+      "overlap"
+    ],
+    "question": "How does Slotwise prevent two customers from booking the same slot with the same staff member?"
+  },
+  {
+    "expect_doc": "slotwise",
+    "expect_grounded": true,
+    "keywords_any": [
+      "tenant",
+      "query filter"
+    ],
+    "question": "How does Slotwise keep one business's data isolated from another business?"
+  },
+  {
+    "expect_doc": "relayhook",
+    "expect_grounded": true,
+    "keywords_any": [
+      "dead",
+      "backoff"
+    ],
+    "question": "What happens to a webhook event that keeps failing to be delivered?"
+  },
+  {
+    "expect_doc": "relayhook",
+    "expect_grounded": true,
+    "keywords_any": [
+      "HMAC"
+    ],
+    "question": "How does relayhook sign its webhook payloads?"
+  },
+  {
+    "expect_doc": "pg-lens-mcp",
+    "expect_grounded": true,
+    "keywords_any": [
+      "list_tables",
+      "explain_query"
+    ],
+    "question": "Which tools does pg-lens-mcp provide?"
+  },
+  {
+    "expect_doc": "pg-lens-mcp",
+    "expect_grounded": true,
+    "keywords_any": [
+      "read-only",
+      "read only",
+      "never write",
+      "can never write",
+      "cannot modify"
+    ],
+    "question": "How does pg-lens-mcp make sure it cannot modify the database?"
+  },
+  {
+    "expect_grounded": false,
+    "keywords_any": [],
+    "question": "What is the best recipe for banana bread?"
+  },
+  {
+    "expect_grounded": false,
+    "keywords_any": [],
+    "question": "Who won the football match last night?"
+  }
+]

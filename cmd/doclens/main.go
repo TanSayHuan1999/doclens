@@ -15,6 +15,7 @@ import (
 
 	"github.com/TanSayHuan1999/doclens/internal/config"
 	"github.com/TanSayHuan1999/doclens/internal/embed"
+	"github.com/TanSayHuan1999/doclens/internal/gen"
 	"github.com/TanSayHuan1999/doclens/internal/httpapi"
 	"github.com/TanSayHuan1999/doclens/internal/store"
 	"github.com/TanSayHuan1999/doclens/migrations"
@@ -35,9 +36,11 @@ func main() {
 		}
 		defer pool.Close()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		if _, err := pool.Exec(ctx, migrations.InitSQL); err != nil {
-			cancel()
-			log.Fatalf("applying migrations: %v", err)
+		for _, sql := range []string{migrations.InitSQL, migrations.AskLogSQL} {
+			if _, err := pool.Exec(ctx, sql); err != nil {
+				cancel()
+				log.Fatalf("applying migrations: %v", err)
+			}
 		}
 		cancel()
 		st = &store.PostgresStore{Pool: pool}
@@ -54,8 +57,17 @@ func main() {
 		log.Print("WARNING: using the fake embedder — vectors are deterministic hashes, retrieval quality is meaningless")
 	}
 
-	srv := &httpapi.Server{Store: st, Embedder: emb}
+	var genny gen.Generator
+	switch cfg.Generator {
+	case "gemini":
+		genny = &gen.GeminiGenerator{APIKey: cfg.GeminiAPIKey, Model: cfg.GeneratorModel}
+	default:
+		genny = gen.FakeGenerator{}
+		log.Print("WARNING: using the fake generator — answers are canned")
+	}
+
+	srv := &httpapi.Server{Store: st, Embedder: emb, Generator: genny, TopK: cfg.AskTopK, MinScore: cfg.AskMinScore}
 	addr := ":" + cfg.Port
-	log.Printf("doclens listening on %s (store=%s embedder=%s)", addr, cfg.StoreBackend, cfg.Embedder)
+	log.Printf("doclens listening on %s (store=%s embedder=%s generator=%s)", addr, cfg.StoreBackend, cfg.Embedder, cfg.Generator)
 	log.Fatal(http.ListenAndServe(addr, srv.Routes()))
 }

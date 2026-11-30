@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"math"
 	"sort"
 	"sync"
 	"time"
@@ -14,6 +15,7 @@ type MemoryStore struct {
 	nextID int64
 	docs   map[int64]Document
 	chunks map[int64][]ChunkInsert // by document id
+	asks   []AskRecord
 }
 
 // NewMemoryStore returns an empty in-memory store.
@@ -87,6 +89,65 @@ func (m *MemoryStore) DeleteDocument(_ context.Context, id int64) (bool, error) 
 	delete(m.docs, id)
 	delete(m.chunks, id)
 	return true, nil
+}
+
+// SearchChunks computes cosine similarity in Go over every stored chunk
+// embedding in the collection — fine at test scale, and semantically
+// identical to the pgvector query.
+func (m *MemoryStore) SearchChunks(_ context.Context, collectionID int64, query []float32, k int) ([]ScoredChunk, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []ScoredChunk
+	for docID, chunks := range m.chunks {
+		doc, ok := m.docs[docID]
+		if !ok || doc.CollectionID != collectionID {
+			continue
+		}
+		for _, c := range chunks {
+			out = append(out, ScoredChunk{
+				ChunkID:       int64(len(out) + 1), // synthetic; memory store has no chunk ids
+				DocumentID:    docID,
+				DocumentTitle: doc.Title,
+				Ordinal:       c.Ordinal,
+				Text:          c.Text,
+				Score:         cosine(query, c.Embedding),
+			})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Score > out[j].Score })
+	if len(out) > k {
+		out = out[:k]
+	}
+	return out, nil
+}
+
+// LogAsk appends the record to an in-memory log.
+func (m *MemoryStore) LogAsk(_ context.Context, rec AskRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.asks = append(m.asks, rec)
+	return nil
+}
+
+// Asks is a test helper: the logged asks.
+func (m *MemoryStore) Asks() []AskRecord {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.asks
+}
+
+// cosine returns the cosine similarity of two equal-length vectors.
+func cosine(a, b []float32) float64 {
+	var dot, na, nb float64
+	for i := range a {
+		dot += float64(a[i]) * float64(b[i])
+		na += float64(a[i]) * float64(a[i])
+		nb += float64(b[i]) * float64(b[i])
+	}
+	if na == 0 || nb == 0 {
+		return 0
+	}
+	return dot / (math.Sqrt(na) * math.Sqrt(nb))
 }
 
 // ChunksOf is a test helper: the stored chunks of one document.

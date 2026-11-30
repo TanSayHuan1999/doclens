@@ -10,12 +10,13 @@ import (
 	"testing"
 
 	"github.com/TanSayHuan1999/doclens/internal/embed"
+	"github.com/TanSayHuan1999/doclens/internal/gen"
 	"github.com/TanSayHuan1999/doclens/internal/store"
 )
 
 func newTestServer() (*Server, *store.MemoryStore) {
 	ms := store.NewMemoryStore()
-	return &Server{Store: ms, Embedder: embed.FakeEmbedder{}}, ms
+	return &Server{Store: ms, Embedder: embed.FakeEmbedder{}, Generator: gen.FakeGenerator{}}, ms
 }
 
 func post(t *testing.T, srv *Server, body string) *httptest.ResponseRecorder {

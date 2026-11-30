@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -89,6 +90,55 @@ func (s *PostgresStore) DeleteDocument(ctx context.Context, id int64) (bool, err
 		return false, err
 	}
 	return tag.RowsAffected() > 0, nil
+}
+
+// SearchChunks returns the top-k chunks by cosine similarity. The
+// pgvector operator <=> is cosine distance, so similarity = 1 - distance.
+func (s *PostgresStore) SearchChunks(ctx context.Context, collectionID int64, query []float32, k int) ([]ScoredChunk, error) {
+	rows, err := s.Pool.Query(ctx,
+		`SELECT c.id, c.document_id, d.title, c.ordinal, c.text,
+		        1 - (c.embedding <=> $1::vector) AS score
+		 FROM chunks c
+		 JOIN documents d ON d.id = c.document_id
+		 WHERE d.collection_id = $2
+		 ORDER BY c.embedding <=> $1::vector
+		 LIMIT $3`,
+		vectorLiteral(query), collectionID, k)
+	if err != nil {
+		return nil, fmt.Errorf("searching chunks: %w", err)
+	}
+	defer rows.Close()
+	var out []ScoredChunk
+	for rows.Next() {
+		var sc ScoredChunk
+		if err := rows.Scan(&sc.ChunkID, &sc.DocumentID, &sc.DocumentTitle, &sc.Ordinal, &sc.Text, &sc.Score); err != nil {
+			return nil, err
+		}
+		out = append(out, sc)
+	}
+	return out, rows.Err()
+}
+
+// LogAsk inserts one ask_log row. retrieved/cited are stored as compact
+// JSON summaries (chunk ids + scores), not full chunk text.
+func (s *PostgresStore) LogAsk(ctx context.Context, rec AskRecord) error {
+	retrieved := make([]map[string]any, len(rec.Retrieved))
+	for i, sc := range rec.Retrieved {
+		retrieved[i] = map[string]any{"chunk_id": sc.ChunkID, "score": sc.Score}
+	}
+	retrievedJSON, err := json.Marshal(retrieved)
+	if err != nil {
+		return err
+	}
+	citedJSON, err := json.Marshal(rec.CitedIDs)
+	if err != nil {
+		return err
+	}
+	_, err = s.Pool.Exec(ctx,
+		`INSERT INTO ask_log (collection_id, question, retrieved, answer, cited, grounded, latency_ms)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		rec.CollectionID, rec.Question, retrievedJSON, rec.Answer, citedJSON, rec.Grounded, rec.LatencyMS)
+	return err
 }
 
 // vectorLiteral renders a vector in pgvector's text form: [0.1,0.2,...].
