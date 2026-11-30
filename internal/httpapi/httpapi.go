@@ -169,8 +169,12 @@ func readIngestInput(r *http.Request) (title, content, sourceType string, err er
 		}
 		title = r.FormValue("title")
 		file, header, ferr := r.FormFile("file")
-		if ferr != nil {
-			return "", "", "", errors.New("multipart form needs a 'file' upload")
+		if ferr != nil || header.Size == 0 {
+			// No file chosen (the browser sends an empty file part):
+			// the UI form offers paste-or-upload, so fall back to the
+			// pasted text. Before this fallback, paste via the UI
+			// always failed — the multipart branch demanded a file.
+			return title, r.FormValue("content"), "paste", nil
 		}
 		defer file.Close()
 		raw, ferr := io.ReadAll(io.LimitReader(file, 10<<20))
