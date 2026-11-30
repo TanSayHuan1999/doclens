@@ -47,7 +47,13 @@ all live checks green. Only the demo video remains.
 - Off-topic "What is the capital of France?" →
   {"grounded":false,"reason":"not_covered","citations":[]}.
 
-## Remaining
+## Demo video
 
-- Demo video (edited cut per the house standard) → Say Huan reviews →
-  embed in README. Everything else in the plan is done.
+- Edited cut produced 2026-11-30 (~35s, video-work/): title card →
+  documents panel → typed demo question → live grounded answer →
+  push-in zoom on the answer + citation cards → off-topic refusal →
+  end card, quiet music bed under. Recorded against the LIVE site
+  (real Gemini answers, two takes — take 1's refusal scene was
+  re-shot after the typed question landed inside the previous
+  question's text). Sent to Say Huan for review 2026-11-30; README
+  embed waits for his approval.
