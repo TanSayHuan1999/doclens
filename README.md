@@ -15,6 +15,8 @@ answers are actually right.
 **Live demo: [doclens.eveningstack.com](https://doclens.eveningstack.com)** —
 seeded with the READMEs of the four projects below; ask them anything.
 
+**Using it:** the [usage & integration guide](docs/USAGE.md) — quickstart, full API reference, and JS/Python integration examples.
+
 ## The demo moment
 
 Ingest the READMEs of four projects, then ask:
@@ -72,16 +74,6 @@ question ──▶ embedding (RETRIEVAL_QUERY)
   sit behind a small interface with a deterministic fake, so the whole
   pipeline is testable offline. The fakes prove plumbing; the eval
   (below) proves quality against the real models.
-
-
-
-
-
-
-
-
-
-
 
 ## The eval
 
