@@ -76,3 +76,9 @@ all live checks green. Only the demo video remains.
   Mac (git pull + compose up --build in /srv/doclens; env file and DB
   volume untouched). Blocked because WhatsApp Web (Atlas session) was
   frontmost on the Mac and computer control cannot see past it.
+
+## Deploy of the paste fix — DONE 2026-12-01 ~19:02 SGT
+Shipped via Mac SSH (git pull --ff-only + compose up -d --build); env file and
+database untouched. Verified live: UI paste-ingest now succeeds (Meridian
+test doc ingested as "1 chunk · paste", then deleted; the 4 seeded documents
+intact). Demo v2 recorded against the fixed live site the same evening.
